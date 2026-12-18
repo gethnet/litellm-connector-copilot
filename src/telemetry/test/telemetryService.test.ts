@@ -79,6 +79,43 @@ suite("TelemetryService", () => {
         assert.strictEqual(event.properties.extension_version, "1.0.0");
     });
 
+    test("should capture commit phase duration with phase, duration, and caller", () => {
+        const mockContext = {
+            extension: {
+                packageJSON: {
+                    version: "1.0.0",
+                },
+            },
+        } as unknown as vscode.ExtensionContext;
+
+        telemetryService.initialize(mockContext);
+        telemetryService.captureCommitPhaseDuration({
+            phase: "prepare",
+            durationMs: 1234,
+            caller: "commit-message",
+        });
+
+        assert.strictEqual(adapterMock.capture.calledOnce, true);
+        const event = adapterMock.capture.firstCall.args[0];
+        assert.strictEqual(event.event, "commit_phase_duration");
+        assert.strictEqual(event.properties.phase, "prepare");
+        assert.strictEqual(event.properties.duration_ms, 1234);
+        assert.strictEqual(event.properties.caller, "commit-message");
+        // Enrichment is automatic — verify it is present.
+        assert.strictEqual(event.properties.distinctId, "test-machine-id");
+        assert.strictEqual(event.properties.extension_version, "1.0.0");
+    });
+
+    test("should not capture commit phase duration before initialization", () => {
+        telemetryService.captureCommitPhaseDuration({
+            phase: "fetch",
+            durationMs: 5,
+            caller: "commit-message",
+        });
+
+        assert.strictEqual(adapterMock.capture.notCalled, true);
+    });
+
     test("captureChatRequest includes request_id when provided", () => {
         const mockContext = {
             extension: {

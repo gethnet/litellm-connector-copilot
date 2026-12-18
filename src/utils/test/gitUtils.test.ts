@@ -1,8 +1,8 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 import * as sinon from "sinon";
-import { GitUtils } from "../gitUtils";
-import type { GitAPI } from "../gitUtils";
+import { GitUtils, DIFF_TRUNCATION_MARKER } from "../gitUtils";
+import type { GitAPI, GitExtension, Repository } from "../gitUtils";
 import { countTokens } from "../../adapters/tokenUtils";
 
 suite("GitUtils Unit Tests", () => {
@@ -45,6 +45,111 @@ suite("GitUtils Unit Tests", () => {
     test("truncateToTokenLimit accepts a model id for token measurement", () => {
         const result = GitUtils.truncateToTokenLimit("word ".repeat(400), 50, "gpt-4o");
         assert.ok(countTokens(result, "gpt-4o") <= 50);
+    });
+
+    suite("diff command compression (Tier 1B)", () => {
+        test("getStagedDiff requests minimal unified context from the internal git API", async () => {
+            // The internal repo seam is what the production path uses; capture the
+            // options object it forwards so we can assert compression flags.
+            let captured: string | undefined;
+            const internalRepo = {
+                diff: async (cached: boolean, options?: { unified?: number }) => {
+                    captured = `${String(cached)}|${options?.unified ?? 0}`;
+                    return "";
+                },
+            };
+            const repo = { rootUri: undefined, state: undefined } as unknown as Repository;
+            (repo as unknown as { repository: unknown }).repository = internalRepo;
+            sandbox.stub(vscode.extensions, "getExtension").returns({
+                isActive: true,
+                activate: async () => ({}),
+                exports: { getAPI: () => ({ repositories: [repo] }) },
+            } as unknown as vscode.Extension<GitExtension>);
+
+            await GitUtils.getStagedDiff();
+
+            // cached=true (--cached diff) and unified=1 (minimal context requested).
+            assert.strictEqual(captured, "true|1");
+        });
+
+        test("stripDiffNoise removes index lines but keeps every change line", () => {
+            const diff = [
+                "diff --git a/src/a.ts b/src/a.ts",
+                "index 1234567..89abcde 100644",
+                "--- a/src/a.ts",
+                "+++ b/src/a.ts",
+                "@@ -1,3 +1,3 @@",
+                " context line",
+                "-old line",
+                "+new line",
+            ].join("\n");
+            const out = GitUtils.stripDiffNoise(diff);
+            assert.strictEqual(out.includes("index 1234567..89abcde 100644"), false);
+            assert.strictEqual(out.includes("-old line"), true);
+            assert.strictEqual(out.includes("+new line"), true);
+            assert.strictEqual(out.includes("context line"), true); // unified=1 context survives
+            assert.strictEqual(out.includes("diff --git a/src/a.ts b/src/a.ts"), true);
+        });
+
+        test("stripDiffNoise keeps exact change-line parity with the input", () => {
+            const diff = "index abc..def 100644\n-a\n+b\n+second";
+            const out = GitUtils.stripDiffNoise(diff);
+            const changeLines = (s: string): string[] =>
+                s.split("\n").filter((l) => /^[+-]/.test(l) && !l.startsWith("+++") && !l.startsWith("---"));
+            assert.deepStrictEqual(changeLines(out), changeLines(diff));
+        });
+
+        test("stripDiffNoise preserves empty and short inputs", () => {
+            assert.strictEqual(GitUtils.stripDiffNoise(""), "");
+            assert.strictEqual(GitUtils.stripDiffNoise("index a..b"), "");
+            assert.strictEqual(GitUtils.stripDiffNoise("+keep"), "+keep");
+        });
+    });
+
+    suite("linear truncation (Tier 1B)", () => {
+        test("truncateToTokenLimit preserves the largest-fitting-prefix contract at scale", () => {
+            // Mixed content at scale: result must fit, end with the marker, and
+            // keep whole lines (the new implementation cuts on line boundaries).
+            const lines: string[] = [];
+            for (let i = 0; i < 2000; i++) {
+                lines.push(i % 2 === 0 ? `+code token ${i} with several words here` : ` context ${i}`);
+            }
+            const text = lines.join("\n");
+            const result = GitUtils.truncateToTokenLimit(text, 500);
+            assert.ok(countTokens(result) <= 500);
+            assert.ok(result.length > 0);
+            assert.strictEqual(result.endsWith(DIFF_TRUNCATION_MARKER), true);
+        });
+
+        test("truncateToTokenLimit keeps whole lines rather than cutting mid-line", () => {
+            const line = "+change line with plenty of tokens to measure 12345 67890";
+            const text = `${line}\n`.repeat(20000);
+            const result = GitUtils.truncateToTokenLimit(text, 4000);
+            assert.ok(countTokens(result) <= 4000);
+            const body = result.slice(0, result.length - DIFF_TRUNCATION_MARKER.length);
+            // Every retained line is a complete original line (possibly with the
+            // trailing newline stripped by join).
+            for (const l of body.split("\n")) {
+                assert.strictEqual(line.startsWith(l) || l === "", true, `retained partial line: "${l.slice(0, 40)}"`);
+            }
+        });
+
+        test("truncateToTokenLimit returns just the marker when nothing fits", () => {
+            const result = GitUtils.truncateToTokenLimit("a very long line that will not fit", 1);
+            assert.strictEqual(result, DIFF_TRUNCATION_MARKER);
+        });
+
+        test("truncateToTokenLimit falls back to character-level cut for single-line content", () => {
+            // Regression pin for the pre-1B contract: single-line text (no newline)
+            // must still keep the largest fitting character prefix, not drop to a
+            // marker-only result.
+            const text = "a".repeat(800);
+            const result = GitUtils.truncateToTokenLimit(text, 100);
+            assert.strictEqual(result.endsWith(DIFF_TRUNCATION_MARKER), true);
+            const keptChars = result.length - DIFF_TRUNCATION_MARKER.length;
+            assert.ok(keptChars > 0, "must keep a non-empty character prefix");
+            assert.ok(countTokens(result) <= 100);
+        });
     });
 
     test("getGitAPI returns undefined if extension missing", async () => {

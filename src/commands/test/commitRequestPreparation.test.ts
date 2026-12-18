@@ -117,6 +117,44 @@ suite("Commit request preparation (#180)", () => {
         assert.ok(countTokens(next, rawId) < countTokens(initial, rawId));
         assert.strictEqual(shrinkCommitDiff(next, 1_000_000, rawId).includes("x".repeat(1400)), false);
     });
+    test("skips the remote recount when the local count is far below the budget", async () => {
+        const { value, remote } = provider();
+        // Small diff on a generous model: the calibrated local count is below
+        // inputBudget / RC_UNCERTAINTY, so remote truth cannot change the outcome.
+        const smallDiff = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n+small change";
+        const result = await prepareCommitRequest(
+            value,
+            hostId,
+            128000,
+            smallDiff,
+            system,
+            instruction,
+            undefined,
+            source.token
+        );
+        assert.strictEqual(remote.callCount, 0);
+        assert.strictEqual(result.diff, smallDiff);
+    });
+    test("boundary-sized diffs still get the remote recount and shrink via remote truth", async () => {
+        const { value, remote } = provider();
+        // 1.5x upstream multiplier models the observed worst-case undercount (#164);
+        // the packed diff lands inside the uncertainty band, so the recount must run.
+        remote.callsFake(async (_id: string, input: readonly vscode.LanguageModelChatRequestMessage[]) =>
+            Math.ceil(countTokens(input, rawId) * 1.5)
+        );
+        const result = await prepareCommitRequest(
+            value,
+            hostId,
+            8000,
+            diff,
+            system,
+            instruction,
+            undefined,
+            source.token
+        );
+        assert.ok(remote.callCount >= 1, "boundary-sized diffs must consult remote truth");
+        assert.ok(countTokens(result.diff, rawId) <= result.budget);
+    });
     test("remote unavailable or rejection falls back to locally fitting full prompts", async () => {
         for (const rejected of [false, true]) {
             const { value, remote } = provider();

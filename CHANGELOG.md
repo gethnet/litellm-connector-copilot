@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### ⚡ Performance
+
+* **⚡ Commit message generation is substantially faster on large staged commits**: git output is compressed at the source (minimal context via unified=1, `index` metadata lines stripped — every `+`/`-` change line survives), diff truncation is now linear-time (one tokenization pass + O(log n) line search instead of ~20 full re-tokenizations of megabyte strings), and the remote `/utils/token_counter` recount is skipped when the calibrated local count is provably safe (`inputBudget / 2`, matching the calibration factor cap — such prompts cannot overflow even at the observed ~1.37× worst-case heuristic undercount). Boundary-sized diffs, retry attempts, and the counter-failure fallback are unchanged. No staged-change content is ever removed. Phase durations (`fetch` / `prepare` / `generate`) are now emitted as `commit_phase_duration` telemetry to make large-commit latency attributable.
+
 ### 🐛 Fixes
 
 * **🧠 Soft-patch reasoning-id prefix rejections on `/responses` (#196)**: Some OpenAI-strict deployments now validate reasoning item ids and reject the legacy synthetic `reasoning_<n>` ids our adapter emitted for bridged models (`Invalid 'input[N].id': 'reasoning_N'. Expected an ID that begins with 'rs'.`). When the provider's 400 names that prefix, the connector renames the synthetic reasoning ids in-flight and retries once, preserving prior-turn thinking continuity instead of failing the turn. Rejections that don't name one of our synthetic ids still fail hard.
