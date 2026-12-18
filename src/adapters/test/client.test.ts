@@ -33,6 +33,79 @@ suite("LiteLLM Client Unit Tests", () => {
         assert.strictEqual(body.model, "chatgpt/gpt-6.1-sol");
     });
 
+    test("chat repairs synthetic reasoning ids after an id-prefix rejection", async () => {
+        // Some OpenAI-strict /responses deployments reject our legacy
+        // synthetic `reasoning_<n>` ids: "Expected an ID that begins with 'rs'".
+        // The soft-patch must rename the id and retry once rather than fail
+        // the turn (or destructively drop thinking_blocks at the base layer).
+        const fetchStub = sandbox.stub(global, "fetch");
+        fetchStub.onFirstCall().resolves(
+            new Response("Invalid 'input[2].id': 'reasoning_2'. Expected an ID that begins with 'rs'.", {
+                status: 400,
+            })
+        );
+        fetchStub.onSecondCall().resolves(new Response("data: [DONE]\n\n"));
+
+        await new LiteLLMClient(config, userAgent).chat(
+            {
+                model: "azure_ai/claude-fable-5",
+                messages: [
+                    { role: "user", content: "plan the change" },
+                    {
+                        role: "assistant",
+                        content: "I will continue the task.",
+                        thinking_blocks: [
+                            {
+                                type: "thinking",
+                                thinking: "prior reasoning",
+                                signature: "signed-thinking-state",
+                            },
+                        ],
+                    },
+                    { role: "user", content: "continue" },
+                ],
+            },
+            "responses",
+            undefined,
+            { provider: "openai", key: "claude-fable-5" }
+        );
+
+        assert.strictEqual(fetchStub.callCount, 2, "must retry once after the id repair");
+        const firstBody = JSON.parse(String(fetchStub.firstCall.args[1]?.body)) as {
+            input?: { type: string; id?: string }[];
+        };
+        assert.ok(
+            (firstBody.input ?? []).some((item) => item.type === "reasoning" && item.id === "reasoning_2"),
+            "first attempt must carry the synthetic id the adapter emitted"
+        );
+        const retryBody = JSON.parse(String(fetchStub.secondCall.args[1]?.body)) as {
+            input?: { type: string; id?: string }[];
+        };
+        const reasoningIds = (retryBody.input ?? []).filter((item) => item.type === "reasoning").map((item) => item.id);
+        assert.deepStrictEqual(reasoningIds, ["rs_2"], "synthetic id must be renamed to the required prefix");
+        assert.ok(!JSON.stringify(retryBody.input).includes("reasoning_"), "no synthetic ids may remain");
+    });
+
+    test("chat does not retry id-prefix rejections when the body has no matching id", async () => {
+        const fetchStub = sandbox.stub(global, "fetch");
+        fetchStub.onFirstCall().resolves(
+            new Response("Invalid 'input[9].id': 'reasoning_9'. Expected an ID that begins with 'rs'.", {
+                status: 400,
+            })
+        );
+
+        await assert.rejects(
+            new LiteLLMClient(config, userAgent).chat(
+                {
+                    model: "azure_ai/claude-fable-5",
+                    messages: [{ role: "user", content: "continue" }],
+                },
+                "responses"
+            )
+        );
+        assert.strictEqual(fetchStub.callCount, 1, "no repair possible → single attempt, error propagates");
+    });
+
     test("getHeaders includes Authorization and X-API-Key", () => {
         const client = new LiteLLMClient(config, userAgent);
         // @ts-expect-error - accessing private method for testing

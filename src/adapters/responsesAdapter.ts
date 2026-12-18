@@ -10,6 +10,7 @@ import type {
     LiteLLMModelInfo,
 } from "../types";
 import { normalizeToolCallId } from "../utils";
+import { SYNTHETIC_REASONING_PREFIX } from "./responsesIdRepair";
 import { Logger } from "../utils/logger";
 import { StructuredLogger } from "../observability/structuredLogger";
 
@@ -244,9 +245,11 @@ export function transformToResponsesFormat(
                     }
                     // Anthropic bridges do not provide an OpenAI rs_ id and keep
                     // the legacy synthetic identifier expected by that pathway.
+                    // The stem is shared with responsesIdRepair so a deployment
+                    // that later enforces the native prefix can be soft-patched.
                     inputArray.push({
                         type: "reasoning",
-                        id: `reasoning_${inputArray.length}`,
+                        id: `${SYNTHETIC_REASONING_PREFIX}${inputArray.length}`,
                         summary: [{ type: "summary_text", text: block.thinking }],
                         encrypted_content: block.signature,
                     });
@@ -261,7 +264,7 @@ export function transformToResponsesFormat(
                     // existing bridge representation and its ordering.
                     inputArray.push({
                         type: "reasoning",
-                        id: `reasoning_${inputArray.length}`,
+                        id: `${SYNTHETIC_REASONING_PREFIX}${inputArray.length}`,
                         summary: [],
                         encrypted_content: block.data,
                     });

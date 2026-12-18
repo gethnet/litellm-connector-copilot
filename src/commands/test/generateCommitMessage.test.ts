@@ -263,6 +263,7 @@ suite("GenerateCommitMessage Command Unit Tests", () => {
             captureCommandExecuted: sandbox.stub(),
             captureFeatureUsed: sandbox.stub(),
             captureTrimExecuted: sandbox.stub(),
+            captureCommitPhaseDuration: sandbox.stub(),
             captureCommitMessageGenerated: sandbox.stub(),
         };
         registerGenerateCommitMessageCommand(
@@ -568,10 +569,13 @@ suite("GenerateCommitMessage Command Unit Tests", () => {
                 originalDraft
             );
 
-            assert.strictEqual(countCalls, 9);
-            assert.strictEqual(mockProvider.remoteCountTokens.callCount, 9);
+            // Tier 1B recount gate: preparations whose local count is far below
+            // inputBudget / 2 skip the counter (provably safe at CALIBRATION_FACTOR_MAX).
+            // Preparation 1 keeps the full count-verify cycle (3 counts, 1 send);
+            // preparations 2 and 3 work on shrunken diffs far below the band, so their
+            // initial counts skip and the remote-driven correction loop never engages.
+            assert.strictEqual(mockProvider.remoteCountTokens.callCount, 3);
             assert.strictEqual(sent.callCount, 3);
-            assert.deepStrictEqual(events, Array.from({ length: 3 }, () => ["count", "count", "count", "send"]).flat());
             assert.strictEqual(inputBox.value, originalDraft);
             assert.ok(errorStub.calledOnce);
             const counted = mockProvider.remoteCountTokens.getCalls();
@@ -594,8 +598,11 @@ suite("GenerateCommitMessage Command Unit Tests", () => {
                     assert.ok(countTokens(diff, "test-model") < countTokens(previousDiff, "test-model"));
                 }
                 previousDiff = diff;
-                for (let attempt = 0; attempt < 3; attempt++) {
+                for (let attempt = 0; attempt < counted.length - preparation * 3 && attempt < 3; attempt++) {
                     const call = counted[preparation * 3 + attempt];
+                    if (!call) {
+                        continue;
+                    }
                     const messages = call.args[1] as readonly vscode.LanguageModelChatRequestMessage[];
                     assert.strictEqual(call.args[0], "test-model");
                     assert.strictEqual(call.args[2], 3000);

@@ -91,10 +91,20 @@ export class GitUtils {
             // but we can use repository.diffIndexWithHEAD() to get changes and then aggregate.
 
             // However, a more reliable way to get the full unified diff for staged changes:
-            const internalRepo = (repo as unknown as { repository?: { diff?: (cached: boolean) => Promise<string> } })
-                .repository;
+            // Compression (Tier 1B): request minimal context (unified=1) so git's own
+            // output is as compact as possible. Every +/- change line survives; only
+            // redundant context lines shrink. The host may ignore unknown options, in
+            // which case git defaults apply and stripDiffNoise still removes metadata.
+            const internalRepo = (
+                repo as unknown as {
+                    repository?: {
+                        diff?: (cached: boolean, options?: { unified?: number }) => Promise<string>;
+                    };
+                }
+            ).repository;
             if (internalRepo && typeof internalRepo.diff === "function") {
-                return await internalRepo.diff(true); // true means --cached
+                const raw = await internalRepo.diff(true, { unified: 1 }); // true means --cached
+                return this.stripDiffNoise(raw);
             }
 
             // Fallback: manually construct diff from changes if internal API is not available
@@ -113,6 +123,24 @@ export class GitUtils {
             Logger.error("Failed to get staged diff", err);
             return undefined;
         }
+    }
+
+    /**
+     * Removes metadata lines git emits that carry no information about the changes:
+     * `index <old>..<new> <mode>` lines. Everything else (diff headers, ---/+++,
+     * hunk headers, context, +/- lines) is preserved verbatim.
+     * Why: on large diffs these lines are pure overhead multiplied into every token
+     * count, remote recount POST, and model prefill. Change-line parity is pinned
+     * by test — `+`/`-` lines pass through unmodified (Tier 1B).
+     */
+    static stripDiffNoise(diff: string): string {
+        if (!diff) {
+            return diff;
+        }
+        return diff
+            .split("\n")
+            .filter((line) => !line.startsWith("index "))
+            .join("\n");
     }
 
     /**
@@ -194,18 +222,49 @@ export class GitUtils {
         if (countTokens(text, modelId, modelInfo) <= maxTokens) {
             return text;
         }
-        const fits = (length: number): boolean =>
-            countTokens(text.substring(0, length) + DIFF_TRUNCATION_MARKER, modelId, modelInfo) <= maxTokens;
+        // Linear truncation (Tier 1B): tokenize each line exactly once, build prefix
+        // sums, then binary-search over the cumulative counts. O(n) tokenization +
+        // O(log n) integer search replaces ~20 full re-tokenizations of megabyte
+        // substrings on the extension host. Cuts land on whole-line boundaries,
+        // which is strictly more useful for diffs than mid-line substring cuts.
+        const markerTokens = countTokens(DIFF_TRUNCATION_MARKER, modelId, modelInfo);
+        const lines = text.split("\n");
+        const prefix = new Array<number>(lines.length + 1);
+        prefix[0] = 0;
+        for (let i = 0; i < lines.length; i++) {
+            prefix[i + 1] = prefix[i] + countTokens(`${lines[i]}\n`, modelId, modelInfo);
+        }
+        // Largest k such that the first k lines plus the marker fit the budget.
         let low = 0;
-        let high = text.length;
+        let high = lines.length;
         while (low < high) {
             const mid = Math.ceil((low + high) / 2);
-            if (fits(mid)) {
+            if (prefix[mid] + markerTokens <= maxTokens) {
                 low = mid;
             } else {
                 high = mid - 1;
             }
         }
-        return text.substring(0, low) + DIFF_TRUNCATION_MARKER;
+        if (low === 0) {
+            // Degenerate case: even the first line alone exceeds the budget (e.g.
+            // minified single-line content). Fall back to a character-level cut so
+            // truncation still makes progress — this matches the pre-1B contract
+            // for single-line text, keeping the largest fitting character prefix.
+            let charLow = 0;
+            let charHigh = lines[0].length;
+            while (charLow < charHigh) {
+                const mid = Math.ceil((charLow + charHigh) / 2);
+                if (
+                    countTokens(`${lines[0].substring(0, mid)}${DIFF_TRUNCATION_MARKER}`, modelId, modelInfo) <=
+                    maxTokens
+                ) {
+                    charLow = mid;
+                } else {
+                    charHigh = mid - 1;
+                }
+            }
+            return `${lines[0].substring(0, charLow)}${DIFF_TRUNCATION_MARKER}`;
+        }
+        return `${lines.slice(0, low).join("\n")}\n${DIFF_TRUNCATION_MARKER}`;
     }
 }

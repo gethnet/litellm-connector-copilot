@@ -9,6 +9,7 @@ import type {
     LiteLLMTokenCounterResponse,
 } from "../types";
 import { transformToResponsesFormat } from "./responsesAdapter";
+import { repairReasoningItemIds, shouldRepairReasoningIdPrefix } from "./responsesIdRepair";
 import { normalizeRequestUnicode } from "./requestUnicode";
 import { Logger } from "../utils/logger";
 import { StructuredLogger } from "../observability/structuredLogger";
@@ -228,6 +229,46 @@ export class LiteLLMClient {
         if (response.status === 400) {
             const errorText = await response.clone().text();
             const errorLower = errorText.toLowerCase();
+
+            // Soft-patch: some OpenAI-strict /responses deployments reject our
+            // legacy synthetic reasoning ids ("Expected an ID that begins with
+            // 'rs'"). The message names the required prefix, so rename every
+            // synthetic reasoning id in the body and retry once — preserving
+            // thinking continuity instead of failing the turn. Checked BEFORE
+            // the generic parameter matcher, which would otherwise try (and
+            // fail) to strip a top-level parameter named from the same text.
+            const idRejection =
+                endpoint === "/responses"
+                    ? shouldRepairReasoningIdPrefix(
+                          { status: 400, message: errorText },
+                          body as LiteLLMResponsesRequest
+                      )
+                    : undefined;
+            if (idRejection) {
+                const repairedBody = repairReasoningItemIds(
+                    body as LiteLLMResponsesRequest,
+                    idRejection.requiredPrefix
+                );
+                if (repairedBody !== body) {
+                    StructuredLogger.warn(
+                        "transport.reasoning_id_prefix_repaired",
+                        { offendingId: idRejection.offendingId, requiredPrefix: idRejection.requiredPrefix },
+                        { model: request.model, endpoint }
+                    );
+                    // Assign back to `response` so the repaired attempt flows
+                    // through the same downstream handling (error propagation,
+                    // stream extraction) as the strip-and-retry below.
+                    response = await this.fetchWithRateLimit(
+                        `${this.config.url}${endpoint}`,
+                        {
+                            method: "POST",
+                            headers: this.getHeaders(request.model, modelInfo, repairedBody),
+                            body: JSON.stringify(repairedBody),
+                        },
+                        { token }
+                    );
+                }
+            }
 
             if (
                 errorLower.includes("unsupported parameter") ||

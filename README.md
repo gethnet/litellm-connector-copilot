@@ -10,14 +10,12 @@
 
 [![License](https://img.shields.io/github/license/gethnet/litellm-connector-copilot)](LICENSE)
 
-## 🆕 What's New in 2.5.21
+## 🆕 What's New in 2.5.22
 
-> Version 2.5.21 delivers tool-result images to BYOK vision models, stops false "0 models" reports after a reload, and fixes the commit-model picker's empty-state warning.
+> Version 2.5.22 makes commit-message generation substantially faster on large staged commits and keeps thinking continuity alive on strict `/responses` deployments.
 
-- 🖼️ **Tool-result images reach BYOK vision models** — Images inside agent-mode tool results (e.g. a `view` tool screenshot) are no longer dropped by the connector; they arrive as content parts on both chat-completions and `/responses` routes. With Copilot's default image upload enabled, tool screenshots are still dropped inside Copilot's extension host before the connector sees them — set `"chat.imageUpload.enabled": false` so this fix can deliver them.
-- 🔢 **Reload no longer reports "0 models"** — `LiteLLM: Reload Models` triggers VS Code's own re-query of every configured provider group instead of racing a discovery call that could never return models; the picker refreshes as each group re-resolves.
-- 🎯 **Commit-model picker lists your models** — The `Select Model` flow for commit generation now lists the connector's last-known model list and copies the fully qualified id to the clipboard, instead of a vendor-level call that always came back empty.
-- 📦 **Telemetry dependencies modernized** — `posthog-node` moves to 6.x with the native `captureException` severity parameter; the wire shape of exception events is unchanged.
+- ⚡ **Faster commit messages on large diffs** — Diffs are compressed at the git source (minimal context, `index` metadata stripped — every change line survives), truncation is now linear-time instead of ~20 full re-tokenizations, and the remote token recount is skipped when the calibrated local count is provably safe. Large-commit latency is now attributable via `commit_phase_duration` telemetry.
+- 🧠 **Thinking survives reasoning-id rejections on `/responses`** — OpenAI-strict deployments that reject the connector's synthetic `reasoning_<n>` ids now trigger an in-flight rename and a single retry, preserving prior-turn thinking continuity instead of failing the turn. Rejections that don't name one of our synthetic ids still fail hard.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for previous release notes.
 

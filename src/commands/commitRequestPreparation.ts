@@ -15,6 +15,16 @@ import { StructuredLogger } from "../observability/structuredLogger";
 
 export const DIFF_PREAMBLE = "Here is the diff:\n\n";
 
+/**
+ * Local-vs-budget uncertainty band for the remote recount gate (Tier 1B).
+ * 2.0 matches CALIBRATION_FACTOR_MAX in tokenCalibration.ts: the local calibrated
+ * count is at most 2x below upstream truth, so a local count under
+ * inputBudget / 2.0 can never overflow even in the worst observed case
+ * (~1.37x heuristic undercount on dense diffs, #164). Inside the band the
+ * remote counter decides; outside it the band edge itself is the guarantee.
+ */
+export const RC_UNCERTAINTY = 2.0;
+
 export type CommitPreparationProvider = Pick<
     LiteLLMProviderBase,
     "getModelInfo" | "getRawModelName" | "remoteCountTokens"
@@ -129,6 +139,34 @@ export async function prepareCommitRequest(
         const localTokens = countTokens(messages, rawModelId, modelInfo);
         if (localTokens > inputBudget) {
             throw new Error("Context window exceeded. Prepared commit input exceeds the local budget.");
+        }
+        // Recount gate (Tier 1B): the remote counter costs a multi-MB POST and up to
+        // 3s per call. Only consult it when the local count sits inside the
+        // calibration uncertainty band of the budget. Far below the boundary the
+        // local (calibrated, factor >= 1.0) count is already a safe upper bound, so
+        // skipping the POST loses nothing; retry attempts always recount. This
+        // formalizes the documented counter-failure fallback ("counter timeout/
+        // failure falls back to locally validated calibrated estimates") into a
+        // bounded fast path: today a counter outage can send an unverified prompt
+        // at up to 100% of budget; the gate never sends unverified above 50%.
+        const uncertaintyBound = Math.floor(inputBudget / RC_UNCERTAINTY);
+        if (attempt === 0 && localTokens < uncertaintyBound) {
+            StructuredLogger.debug(
+                "commit.recount_skipped",
+                { localTokens, uncertaintyBound, inputBudget },
+                { model: modelId, caller: "commit-message" }
+            );
+            return {
+                diff,
+                budget,
+                inputBudget,
+                maxInputTokens,
+                outputReserve,
+                rawModelId,
+                modelInfo,
+                estimatedDiffTokens,
+                processedTokens: countTokens(diff, rawModelId, modelInfo),
+            };
         }
         let remoteTokens: number | undefined;
         try {

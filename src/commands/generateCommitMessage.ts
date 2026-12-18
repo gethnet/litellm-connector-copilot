@@ -149,7 +149,15 @@ async function generateCommitMessage(
         // Get staged diff — extract rootUri from SCM context to select the correct repository
         const scmContext = scm as { rootUri?: vscode.Uri } | undefined;
         const targetRootUri = scmContext?.rootUri;
+        // Phase timing (Tier 1B): attributes large-commit latency to fetch / prepare /
+        // generate so the recount-gate and compression wins are measurable.
+        const fetchStart = Date.now();
         const diff = await GitUtils.getStagedDiff(targetRootUri);
+        telemetryService?.captureCommitPhaseDuration({
+            phase: "fetch",
+            durationMs: Date.now() - fetchStart,
+            caller: COMMIT_CALLER,
+        });
         if (token.isCancellationRequested) {
             return;
         }
@@ -184,6 +192,7 @@ async function generateCommitMessage(
 
         const breadth = countDiffBreadth(diff);
         let prepared: Awaited<ReturnType<typeof prepareCommitRequest>>;
+        const prepareStart = Date.now();
         try {
             prepared = await prepareCommitRequest(
                 _provider,
@@ -198,6 +207,12 @@ async function generateCommitMessage(
         } catch (preflightErr) {
             Logger.error("Commit preflight failed", preflightErr);
             throw preflightErr;
+        } finally {
+            telemetryService?.captureCommitPhaseDuration({
+                phase: "prepare",
+                durationMs: Date.now() - prepareStart,
+                caller: COMMIT_CALLER,
+            });
         }
         if (token.isCancellationRequested) {
             return;
@@ -276,6 +291,7 @@ async function generateCommitMessage(
         try {
             let accumulatedText = "";
             let generatedMessage: string | undefined;
+            const generateStart = Date.now();
 
             for (let retries = 0; ; retries++) {
                 try {
@@ -370,6 +386,11 @@ async function generateCommitMessage(
 
             inputBox.value = generatedMessage;
             completed = true;
+            telemetryService?.captureCommitPhaseDuration({
+                phase: "generate",
+                durationMs: Date.now() - generateStart,
+                caller: COMMIT_CALLER,
+            });
 
             /* if (telemetryService) {
                             telemetryService.captureCommitMessageGenerated({

@@ -171,7 +171,12 @@ suite("Commit generation cancellation", () => {
         provider.getConfigManager.returns({
             getConfig: async () => ({ commitModelIdOverride: "model" }),
         } as unknown as ConfigManager);
-        sandbox.stub(GitUtils, "getStagedDiff").resolves("diff");
+        // Tier 1B recount gate: the counter is only consulted when the local count
+        // sits inside the calibration uncertainty band of the budget. Select an 8k
+        // model (band edge ~2.8k tokens) and stage a ~6.3k-token diff so the
+        // preparation actually reaches the remote recount that this test cancels.
+        (vscode.lm.selectChatModels as sinon.SinonStub).resolves([{ maxInputTokens: 8000 }]);
+        sandbox.stub(GitUtils, "getStagedDiff").resolves("+" + "x".repeat(22000));
         const getGitAPI = sandbox.stub(GitUtils, "getGitAPI");
         const started = deferred<vscode.CancellationToken | undefined>();
         const finished = deferred<number | undefined>();

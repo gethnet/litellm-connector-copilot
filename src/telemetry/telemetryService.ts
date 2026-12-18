@@ -434,6 +434,23 @@ export class TelemetryService implements vscode.Disposable {
         });
     }
 
+    /**
+     * Wall-clock duration of one commit-generation phase (Tier 1B).
+     * Phases: fetch (staged diff), prepare (budget + recount), generate (model stream).
+     * Used to attribute large-commit latency; see `.plans/pending/commit-message-perf-tier1b.prompt.md`.
+     */
+    captureCommitPhaseDuration(props: {
+        phase: "fetch" | "prepare" | "generate";
+        durationMs: number;
+        caller: string;
+    }): void {
+        this.capture("commit_phase_duration", {
+            phase: props.phase,
+            duration_ms: props.durationMs,
+            caller: props.caller,
+        });
+    }
+
     // Model discovery
     captureModelsDiscovered(modelCount: number, backendCount: number): void {
         this.capture("models_discovered", { model_count: modelCount, backend_count: backendCount });

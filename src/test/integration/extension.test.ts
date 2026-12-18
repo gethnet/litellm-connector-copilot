@@ -876,8 +876,15 @@ suite("Extension Activation Unit Tests", () => {
             await handler();
 
             // Assertions live outside the best-effort counter: it intentionally swallows client failures.
-            assert.strictEqual(counter.callCount, 3, "initial count, correction verification, and retry recount");
-            assert.strictEqual(activeCount.callCount, 3, "every recount must use the registered chat instance");
+            // Tier 1B recount gate: the first preparation recounts twice (initial + one
+            // correction — the packed diff sits inside the uncertainty band). After the
+            // correction the shrunken diff is far below inputBudget / 2, so the retry
+            // preparation's initial count is provably safe locally and is skipped; the
+            // retry still recount-verifies its *reduced* candidate against the shrunken
+            // diff's band only when it lands inside it. Net: 2 counts before the retry
+            // send instead of 3.
+            assert.strictEqual(counter.callCount, 2, "initial count, correction verification, gate-skipped retry");
+            assert.strictEqual(activeCount.callCount, 2, "every recount must use the registered chat instance");
             for (const call of counter.getCalls()) {
                 const request = call.args[0] as LiteLLMTokenCounterRequest;
                 assert.strictEqual(request.model, "azure_ai/raw-test");
