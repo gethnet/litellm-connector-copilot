@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [2.5.22] - 2026-12-18
 
 ### ⚡ Performance
 
@@ -1084,6 +1084,7 @@ There have been a tremendous amount of backend work done with this update to mak
 
 ---
 
+[2.5.22]: https://github.com/gethnet/litellm-connector-copilot/compare/rel/v2.5.21...rel/v2.5.22
 [2.5.21]: https://github.com/gethnet/litellm-connector-copilot/compare/rel/v2.5.20...rel/v2.5.21
 [2.5.20]: https://github.com/gethnet/litellm-connector-copilot/compare/rel/v2.5.19...rel/v2.5.20
 [2.5.19]: https://github.com/gethnet/litellm-connector-copilot/compare/rel/v2.5.18...rel/v2.5.19
