@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### 🐛 Fixes
+
+* **🧠 Soft-patch reasoning-id prefix rejections on `/responses`**: Some OpenAI-strict deployments now validate reasoning item ids and reject the legacy synthetic `reasoning_<n>` ids our adapter emitted for bridged models (`Invalid 'input[N].id': 'reasoning_N'. Expected an ID that begins with 'rs'.`). When the provider's 400 names that prefix, the connector renames the synthetic reasoning ids in-flight and retries once, preserving prior-turn thinking continuity instead of failing the turn. Rejections that don't name one of our synthetic ids still fail hard.
+
 ## [2.5.21] - 2026-11-27
 
 ### 🧹 Chores
