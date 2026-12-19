@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 * **📦 Promote release version** — internal version bump.
 
-## [2.5.23-dev1] - 2026-12-19
+## [2.5.23] - 2026-12-19
 
 ### 🐛 Fixes
 

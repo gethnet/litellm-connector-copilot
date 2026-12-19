@@ -10,9 +10,9 @@
 
 [![License](https://img.shields.io/github/license/gethnet/litellm-connector-copilot)](LICENSE)
 
-## 🆕 What's New in 2.5.23-dev1
+## 🆕 What's New in 2.5.23
 
-> Version 2.5.23-dev1 keeps provider- and bridge-minted `rs_` reasoning ids intact on `/responses`, so thinking continuity survives on strict deployments.
+> Version 2.5.23 keeps provider- and bridge-minted `rs_` reasoning ids intact on `/responses`, so thinking continuity survives on strict deployments.
 
 - 🧠 **Thinking continuity survives `/responses` replay** — Reasoning item ids streamed back from LiteLLM (native OpenAI or a bridged deployment) are replayed verbatim instead of being rewritten to synthetic `reasoning_<n>` ids — strict deployments no longer reject the turn, and the bound `encrypted_content` survives. Reasoning items now precede the assistant message so the bridge attaches them to the correct assistant turn, and encrypted-reasoning inclusion is requested for every model card declaring `supports_reasoning`.
 
