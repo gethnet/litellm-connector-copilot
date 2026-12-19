@@ -10,12 +10,11 @@
 
 [![License](https://img.shields.io/github/license/gethnet/litellm-connector-copilot)](LICENSE)
 
-## 🆕 What's New in 2.5.22
+## 🆕 What's New in 2.5.23
 
-> Version 2.5.22 makes commit-message generation substantially faster on large staged commits and keeps thinking continuity alive on strict `/responses` deployments.
+> Version 2.5.23 keeps provider- and bridge-minted `rs_` reasoning ids intact on `/responses`, so thinking continuity survives on strict deployments.
 
-- ⚡ **Faster commit messages on large diffs** — Diffs are compressed at the git source (minimal context, `index` metadata stripped — every change line survives), truncation is now linear-time instead of ~20 full re-tokenizations, and the remote token recount is skipped when the calibrated local count is provably safe. Large-commit latency is now attributable via `commit_phase_duration` telemetry.
-- 🧠 **Thinking survives reasoning-id rejections on `/responses`** — OpenAI-strict deployments that reject the connector's synthetic `reasoning_<n>` ids now trigger an in-flight rename and a single retry, preserving prior-turn thinking continuity instead of failing the turn. Rejections that don't name one of our synthetic ids still fail hard.
+- 🧠 **Thinking continuity survives `/responses` replay** — Reasoning item ids streamed back from LiteLLM (native OpenAI or a bridged deployment) are replayed verbatim instead of being rewritten to synthetic `reasoning_<n>` ids — strict deployments no longer reject the turn, and the bound `encrypted_content` survives. Reasoning items now precede the assistant message so the bridge attaches them to the correct assistant turn, and encrypted-reasoning inclusion is requested for every model card declaring `supports_reasoning`.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for previous release notes.
 

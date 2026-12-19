@@ -346,16 +346,12 @@ suite("Responses Adapter Unit Tests", () => {
 
         assert.deepStrictEqual(body.input, [
             {
-                type: "message",
-                role: "assistant",
-                content: "I will continue the task.",
-            },
-            {
                 type: "reasoning",
-                id: "reasoning_1",
+                id: "reasoning_0",
                 summary: [{ type: "summary_text", text: "I need the earlier reasoning summary." }],
                 encrypted_content: "signed-thinking-state",
             },
+            { type: "message", role: "assistant", content: "I will continue the task." },
         ]);
     });
 
@@ -446,13 +442,14 @@ suite("Responses Adapter Unit Tests", () => {
         ]);
     });
 
-    test("keeps bridge reasoning on the legacy path even when LiteLLM assigns an rs_ id", () => {
+    test("replays bridge-minted rs_ reasoning ids verbatim before the assistant message", () => {
         const body = transformToResponsesFormat(
             {
                 model: "qwen3-coder-480b-a35b-instruct",
                 messages: [
                     {
                         role: "assistant",
+                        content: "Visible answer",
                         thinking_blocks: [
                             { type: "thinking", thinking: "Bridge summary", signature: "BRIDGE_SIG", id: "rs_bridge" },
                         ],
@@ -462,13 +459,28 @@ suite("Responses Adapter Unit Tests", () => {
             { provider: "openai", key: "qwen3-coder-480b-a35b-instruct", supports_reasoning: true }
         );
 
-        assert.deepStrictEqual(body.input[0], {
-            type: "reasoning",
-            id: "reasoning_0",
-            summary: [{ type: "summary_text", text: "Bridge summary" }],
-            encrypted_content: "BRIDGE_SIG",
-        });
-        assert.strictEqual(body.include, undefined);
+        assert.deepStrictEqual(body.input, [
+            {
+                type: "reasoning",
+                id: "rs_bridge",
+                summary: [{ type: "summary_text", text: "Bridge summary" }],
+                encrypted_content: "BRIDGE_SIG",
+            },
+            { type: "message", role: "assistant", content: "Visible answer" },
+        ]);
+        assert.deepStrictEqual(body.include, ["reasoning.encrypted_content"]);
+    });
+
+    test("requests encrypted reasoning for capability-flagged bridged models", () => {
+        const body = transformToResponsesFormat(
+            {
+                model: "qwen3-coder-480b-a35b-instruct",
+                messages: [{ role: "user", content: "hi" }],
+            },
+            { provider: "openai", key: "qwen3-coder-480b-a35b-instruct", supports_reasoning: true }
+        );
+
+        assert.deepStrictEqual(body.include, ["reasoning.encrypted_content"]);
     });
 
     test("does not invent an id for legacy reasoning on a native OpenAI route", () => {
