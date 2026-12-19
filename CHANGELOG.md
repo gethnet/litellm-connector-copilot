@@ -4,9 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 🧹 Chores
+
+* **📦 Promote release version** — internal version bump.
+
+## [2.5.23-dev1] - 2026-12-19
+
 ### 🐛 Fixes
 
-* **🧠 `/responses`: keep provider- and bridge-minted `rs_` reasoning ids intact (#196)**: Reasoning item ids streamed back from LiteLLM (native OpenAI or a bridged deployment) are replayed verbatim on the next turn instead of being rewritten to synthetic `reasoning_<n>` ids — strict deployments no longer reject the turn (`Expected an ID that begins with 'rs'`), and the bound `encrypted_content` survives so thinking continuity is kept. Reasoning items are now emitted before the assistant message item, so LiteLLM's bridge attaches each reasoning item to the assistant turn it belongs to, and `include: ["reasoning.encrypted_content"]` is requested for every model card declaring `supports_reasoning` rather than only recognized OpenAI families. Replay of id-less blocks is unchanged.
+* **🧠 `/responses`: keep provider- and bridge-minted `rs_` reasoning ids intact (#196, #198)**: Reasoning item ids streamed back from LiteLLM (native OpenAI or a bridged deployment) are replayed verbatim on the next turn instead of being rewritten to synthetic `reasoning_<n>` ids — strict deployments no longer reject the turn (`Expected an ID that begins with 'rs'`), and the bound `encrypted_content` survives so thinking continuity is kept. Reasoning items are now emitted before the assistant message item, so LiteLLM's bridge attaches each reasoning item to the assistant turn it belongs to, and `include: ["reasoning.encrypted_content"]` is requested for every model card declaring `supports_reasoning` rather than only recognized OpenAI families. Replay of id-less blocks is unchanged.
 
 ## [2.5.22] - 2026-12-18
 
