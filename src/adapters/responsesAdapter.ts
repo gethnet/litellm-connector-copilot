@@ -11,6 +11,7 @@ import type {
 } from "../types";
 import { normalizeToolCallId } from "../utils";
 import { SYNTHETIC_REASONING_PREFIX } from "./responsesIdRepair";
+import { isNativeReasoningId } from "../utils/reasoningIds";
 import { Logger } from "../utils/logger";
 import { StructuredLogger } from "../observability/structuredLogger";
 
@@ -207,17 +208,21 @@ export function transformToResponsesFormat(
             }
         } else if (msg.role === "assistant") {
             const thinkingBlocks = Array.isArray(msg.thinking_blocks) ? msg.thinking_blocks : [];
-            // Native OpenAI reasoning must precede its assistant message and use
-            // the original rs_ id. Only id-less bridged blocks retain the legacy
-            // synthetic-id path below, preserving their existing transport shape.
+            // Id FORMAT decides verbatim replay, not provider classification:
+            // native OpenAI routes and LiteLLM bridges both mint rs_ ids and the
+            // minting party validates them on replay. Renaming a bridged rs_ id
+            // to our synthetic stem made strict deployments reject the turn and
+            // invalidated the bound encrypted_content (issue #196 family).
             const nativeBlocks = thinkingBlocks.filter(
                 (block): block is Extract<OpenAIThinkingBlock, { type: "thinking" }> =>
-                    isNativeOpenAIResponses &&
-                    block.type === "thinking" &&
-                    !!block.id &&
-                    /^rs_[A-Za-z0-9_-]+$/.test(block.id)
+                    block.type === "thinking" && !!block.id && isNativeReasoningId(block.id)
             );
             nativeReasoningReplayed += nativeBlocks.length;
+            // ALL reasoning items (native ids and id-less bridged blocks)
+            // precede the assistant message: LiteLLM's bridge merges a
+            // standalone reasoning item into the assistant turn that FOLLOWS
+            // it, so answer-first replay attached reasoning to the wrong turn
+            // and broke thinking continuity.
             for (const block of nativeBlocks) {
                 if (!block.id) {
                     continue;
@@ -228,12 +233,6 @@ export function transformToResponsesFormat(
                     summary: [{ type: "summary_text", text: block.thinking }],
                     encrypted_content: block.signature,
                 });
-            }
-            // Assistant content (if any) becomes ONE message item; id-less
-            // bridged thinking blocks and tool calls follow as separate items.
-            const assistantMessage = toMessageInputItem("assistant", msg.content);
-            if (assistantMessage) {
-                inputArray.push(assistantMessage);
             }
             for (const block of thinkingBlocks) {
                 if (block.type === "thinking") {
@@ -260,8 +259,9 @@ export function transformToResponsesFormat(
                     if (isNativeOpenAIResponses) {
                         continue;
                     }
-                    // Redacted bridge blocks have no OpenAI item id; preserve the
-                    // existing bridge representation and its ordering.
+                    // Redacted bridge blocks have no OpenAI item id; keep the
+                    // existing bridge representation. Numbering follows push
+                    // position (inputArray.length), not the item's array index.
                     inputArray.push({
                         type: "reasoning",
                         id: `${SYNTHETIC_REASONING_PREFIX}${inputArray.length}`,
@@ -270,6 +270,13 @@ export function transformToResponsesFormat(
                     });
                     Logger.trace(`[responsesAdapter] Preserving redacted_thinking block (${block.data.length} bytes)`);
                 }
+            }
+            // Assistant content (if any) becomes ONE message item; id-less
+            // bridged thinking blocks and tool calls surround it in reasoning
+            // / message / function_call order.
+            const assistantMessage = toMessageInputItem("assistant", msg.content);
+            if (assistantMessage) {
+                inputArray.push(assistantMessage);
             }
             if (msg.tool_calls) {
                 for (const tc of msg.tool_calls) {
@@ -356,11 +363,13 @@ export function transformToResponsesFormat(
     // output cap was never enforced on this route. `max_output_tokens` is the
     // Responses-API name for the cap (issue #154).
     // `include` is an OpenAI native reasoning feature, not a generic Responses
-    // parameter. Require both known provider/family and explicit capability.
+    // parameter. Capability decides the include flag, not the provider name: any
+    // model card declaring supports_reasoning may return encrypted reasoning, and
+    // a proxy that rejects the parameter is handled by the existing
+    // unsupported-parameter strip-and-retry. The gpt-4o/4.1 exclusion stays —
+    // those models return no encrypted reasoning.
     const includeEncryptedReasoning =
-        isNativeOpenAIResponses &&
-        modelInfo?.supports_reasoning === true &&
-        !/^(?:gpt-4o|gpt-4\.1)(?:-|$)/.test(nativeModelName);
+        modelInfo?.supports_reasoning === true && !/^(?:gpt-4o|gpt-4\.1)(?:-|$)/.test(nativeModelName);
     if (nativeReasoningReplayed > 0 || includeEncryptedReasoning) {
         StructuredLogger.debug(
             "responses.native_reasoning_replay",

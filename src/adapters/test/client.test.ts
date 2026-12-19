@@ -38,13 +38,25 @@ suite("LiteLLM Client Unit Tests", () => {
         // synthetic `reasoning_<n>` ids: "Expected an ID that begins with 'rs'".
         // The soft-patch must rename the id and retry once rather than fail
         // the turn (or destructively drop thinking_blocks at the base layer).
+        // The stubbed 400 names whichever synthetic id the request actually
+        // carried — real deployments quote the offending id from the body, and
+        // the repair gate refuses to fire when the named id is absent.
         const fetchStub = sandbox.stub(global, "fetch");
-        fetchStub.onFirstCall().resolves(
-            new Response("Invalid 'input[2].id': 'reasoning_2'. Expected an ID that begins with 'rs'.", {
+        // The stubbed 400 names whichever synthetic id the request actually
+        // carried — real deployments quote the offending id from the body, and
+        // the repair gate refuses to fire when the named id is absent.
+        fetchStub.onFirstCall().callsFake(async (_url, init?: RequestInit) => {
+            const sent = JSON.parse(String(init?.body)) as {
+                input?: { type: string; id?: string }[];
+            };
+            const syntheticId = (sent.input ?? []).find(
+                (item) => item.type === "reasoning" && typeof item.id === "string" && item.id.startsWith("reasoning_")
+            )?.id;
+            return new Response(`Invalid 'input[2].id': '${syntheticId}'. Expected an ID that begins with 'rs'.`, {
                 status: 400,
-            })
-        );
-        fetchStub.onSecondCall().resolves(new Response("data: [DONE]\n\n"));
+            });
+        });
+        fetchStub.onSecondCall().resolves(new Response("data:\n"));
 
         await new LiteLLMClient(config, userAgent).chat(
             {
@@ -74,15 +86,26 @@ suite("LiteLLM Client Unit Tests", () => {
         const firstBody = JSON.parse(String(fetchStub.firstCall.args[1]?.body)) as {
             input?: { type: string; id?: string }[];
         };
+        const firstReasoningIds = (firstBody.input ?? [])
+            .filter((item) => item.type === "reasoning" && typeof item.id === "string")
+            .map((item) => item.id as string);
+        assert.strictEqual(firstReasoningIds.length, 1, "exactly one synthetic reasoning id is emitted");
         assert.ok(
-            (firstBody.input ?? []).some((item) => item.type === "reasoning" && item.id === "reasoning_2"),
+            firstReasoningIds.every((id) => id.startsWith("reasoning_")),
             "first attempt must carry the synthetic id the adapter emitted"
         );
         const retryBody = JSON.parse(String(fetchStub.secondCall.args[1]?.body)) as {
             input?: { type: string; id?: string }[];
         };
         const reasoningIds = (retryBody.input ?? []).filter((item) => item.type === "reasoning").map((item) => item.id);
-        assert.deepStrictEqual(reasoningIds, ["rs_2"], "synthetic id must be renamed to the required prefix");
+        // The numeric stem is the item's push position, which shifts with
+        // reasoning-before-message ordering; assert the rename shape, not the
+        // incidental number.
+        assert.deepStrictEqual(
+            reasoningIds,
+            firstReasoningIds.map((id) => `rs_${id.slice("reasoning_".length)}`),
+            "synthetic id must be renamed to the required prefix"
+        );
         assert.ok(!JSON.stringify(retryBody.input).includes("reasoning_"), "no synthetic ids may remain");
     });
 

@@ -9,6 +9,7 @@ import type {
 } from "./types";
 import { applyEphemeralCacheControl } from "./utils/promptCacheControl";
 import { Logger } from "./utils/logger";
+import { isNativeReasoningId } from "./utils/reasoningIds";
 import { isBinaryContentMimeType, toBinaryContentItem } from "./adapters/dataUriContentItem";
 
 /**
@@ -301,7 +302,7 @@ interface ThinkingInputPart {
 
 /** Only native OpenAI Responses ids are portable; host-generated ids are ignored. */
 function nativeReasoningId(part: ThinkingInputPart): string | undefined {
-    return typeof part.id === "string" && /^rs_[A-Za-z0-9_-]+$/.test(part.id) ? part.id : undefined;
+    return typeof part.id === "string" && isNativeReasoningId(part.id) ? part.id : undefined;
 }
 
 interface ThinkingMetadata {
